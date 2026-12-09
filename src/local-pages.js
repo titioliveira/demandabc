@@ -1,174 +1,144 @@
-const KEYS = {
-  classificados: 'bc-em-pauta-classificados-v1',
-  demandas: 'bc-em-pauta-demandas-v1',
-  eventos: 'bc-em-pauta-eventos-v1',
-};
+import { backendReady, db, setupRequired, messageFor } from './backend.js';
 
-const escapeSafe = value => String(value ?? '').trim();
-const readItems = key => {
-  try {
-    const value = JSON.parse(localStorage.getItem(key) || '[]');
-    return Array.isArray(value) ? value.filter(item => item && typeof item === 'object') : [];
-  } catch { return []; }
-};
-const writeItems = (key, items) => {
-  try { localStorage.setItem(key, JSON.stringify(items)); return true; }
-  catch { return false; }
-};
-const createElement = (tag, className, text) => {
-  const node = document.createElement(tag);
-  if (className) node.className = className;
-  if (text !== undefined) node.textContent = text;
-  return node;
-};
-const setEmptyState = (feed, message, detail) => {
-  feed.replaceChildren();
-  const empty = createElement('div', 'local-empty');
-  empty.append(createElement('span', '', '＋'), createElement('h3', '', message), createElement('p', '', detail));
-  feed.append(empty);
-};
-const readForm = form => Object.fromEntries(new FormData(form).entries());
-const makeMeta = (category, neighborhood, label) => {
-  const line = createElement('div', 'post-meta');
-  line.append(createElement('span', 'post-category', category));
-  line.append(createElement('span', 'post-neighborhood', neighborhood));
-  if (label) line.append(createElement('span', 'post-local-label', label));
+const safeNode = (tag, className, text) => { const n = document.createElement(tag); if (className) n.className = className; if (text !== undefined) n.textContent = text; return n; };
+const metaLine = (category, neighborhood) => {
+  const line = safeNode('div', 'post-meta');
+  line.append(safeNode('span', 'post-category', category), safeNode('span', 'post-neighborhood', neighborhood));
   return line;
 };
+const emptyFeed = (feed, title, message) => {
+  const empty = safeNode('div', 'local-empty');
+  empty.append(safeNode('span', '', '＋'), safeNode('h3', '', title), safeNode('p', '', message));
+  feed.replaceChildren(empty);
+};
+const text = (form, name) => String(new FormData(form).get(name) || '').trim();
+const makeSignInLink = (feedback, message) => {
+  feedback.replaceChildren(document.createTextNode(`${message} `));
+  const a = safeNode('a', '', 'Entre ou cadastre-se'); a.href = 'cadastro.html'; feedback.append(a);
+};
 
-function setupListings() {
-  const form = document.getElementById('listing-form');
-  if (!form) return;
-  const feed = document.getElementById('listing-feed');
-  const filter = document.getElementById('listing-filter');
-  const feedback = document.getElementById('listing-feedback');
-  const key = KEYS.classificados;
-  const render = () => {
-    const selected = filter.value;
-    const items = readItems(key).filter(item => selected === 'todos' || item.category === selected);
-    if (!items.length) {
-      setEmptyState(feed, selected === 'todos' ? 'Seja o primeiro a anunciar.' : 'Nenhum anúncio nesta categoria.', 'Anúncios adicionados aqui ficam guardados somente neste navegador.');
+async function init() {
+  const page = document.body.dataset.page;
+  const tables = { demandas: ['public_demands', 'demands'], classificados: ['public_classifieds', 'classifieds'], eventos: ['public_events', 'events'] };
+  const [view, table] = tables[page] || [];
+  const form = document.querySelector(`#${page === 'demandas' ? 'demand' : page === 'classificados' ? 'listing' : 'event'}-form`);
+  if (!form || !view) return;
+  const feed = document.getElementById(page === 'demandas' ? 'demand-feed' : page === 'classificados' ? 'listing-feed' : 'event-feed');
+  const filter = document.getElementById(page === 'demandas' ? 'demand-filter' : page === 'classificados' ? 'listing-filter' : 'event-filter');
+  const feedback = document.getElementById(page === 'demandas' ? 'demand-feedback' : page === 'classificados' ? 'listing-feedback' : 'event-feedback');
+  const submit = form.querySelector('[type="submit"]');
+  const setFormEnabled = enabled => { form.querySelectorAll('input,select,textarea,button').forEach(el => { el.disabled = !enabled; }); };
+  if (page === 'eventos') {
+    const now = new Date(); now.setMinutes(now.getMinutes() - now.getTimezoneOffset());
+    form.elements.date.min = now.toISOString().slice(0, 16);
+  }
+
+  if (!backendReady) {
+    setFormEnabled(false);
+    makeSignInLink(feedback, setupRequired);
+    emptyFeed(feed, 'Integração ainda não configurada.', 'Crie o projeto Supabase e aplique o schema para carregar o mural compartilhado.');
+    return;
+  }
+
+  async function load() {
+    const selected = page === 'demandas' ? (filter.value.trim() || 'todos') : filter.value;
+    let query = db.from(view).select('*').order(page === 'eventos' ? 'event_date' : 'created_at', { ascending: page === 'eventos' });
+    if (selected !== 'todos') {
+      if (page === 'demandas') query = query.ilike('neighborhood', `%${selected}%`);
+      else query = query.eq('category', selected);
+    }
+    const { data: rows, error } = await query;
+    if (error) { emptyFeed(feed, 'Não foi possível carregar o mural.', messageFor(error)); return; }
+    if (!rows?.length) {
+      emptyFeed(feed, page === 'demandas' ? 'O mural começa com a sua voz.' : page === 'classificados' ? 'Seja o primeiro a anunciar.' : 'A agenda está esperando os primeiros eventos.', 'Quando alguém publicar, o conteúdo ficará visível para todos os visitantes.');
       return;
     }
-    feed.replaceChildren(...items.map(item => {
-      const card = createElement('article', 'listing-card');
-      card.append(makeMeta(item.category, item.neighborhood, 'RASCUNHO LOCAL'));
-      card.append(createElement('h3', '', item.title));
-      card.append(createElement('p', 'listing-description', item.description));
-      card.append(createElement('small', 'listing-date', 'Visível somente para quem usa este navegador'));
-      return card;
-    }));
-  };
-  filter.addEventListener('change', render);
-  form.addEventListener('submit', event => {
+    feed.replaceChildren(...rows.map(row => page === 'demandas' ? demandCard(row) : page === 'classificados' ? listingCard(row) : eventCard(row)));
+  }
+
+  function ownDeleteButton(row, rpcName) {
+    if (!row.is_mine) return null;
+    const button = safeNode('button', 'own-delete', 'Excluir minha publicação');
+    button.type = 'button';
+    button.addEventListener('click', async () => {
+      if (!confirm('Excluir esta publicação?')) return;
+      button.disabled = true;
+      const { data, error } = await db.rpc(rpcName, { p_id: row.id });
+      if (error || !data) { feedback.textContent = error ? messageFor(error) : 'Não foi possível excluir esta publicação.'; button.disabled = false; return; }
+      await load();
+      feedback.textContent = 'Publicação excluída.';
+    });
+    return button;
+  }
+  function demandCard(row) {
+    const card = safeNode('article', 'demand-post');
+    const author = safeNode('div', 'post-author-line');
+    author.append(safeNode('span', 'post-avatar', 'BC'));
+    const byline = safeNode('div', 'post-byline');
+    byline.append(safeNode('strong', '', 'Morador de Balneário Camboriú'), safeNode('small', '', `Publicado em ${new Intl.DateTimeFormat('pt-BR', { dateStyle: 'medium' }).format(new Date(row.created_at))}`));
+    author.append(byline);
+    card.append(author, metaLine(row.category, row.neighborhood), safeNode('p', 'demand-post-copy', row.description));
+    const action = safeNode('button', `support-action${row.supported_by_me ? ' is-supported' : ''}`, `${row.supported_by_me ? '♥ Apoiando' : '♡ Apoiar'} ${Number(row.support_total) || 0}`);
+    action.type = 'button';
+    action.addEventListener('click', async () => {
+      const { data: auth } = await db.auth.getSession();
+      if (!auth.session) { makeSignInLink(feedback, 'Entre para apoiar uma demanda.'); return; }
+      action.disabled = true;
+      const { data, error } = await db.rpc('toggle_demand_support', { p_demand_id: row.id });
+      if (error) { feedback.textContent = messageFor(error); action.disabled = false; return; }
+      action.textContent = `${data[0].supported ? '♥ Apoiando' : '♡ Apoiar'} ${data[0].total}`;
+      action.classList.toggle('is-supported', data[0].supported);
+      action.disabled = false;
+    });
+    card.append(action);
+    const del = ownDeleteButton(row, 'delete_own_demand'); if (del) card.append(del);
+    return card;
+  }
+  function listingCard(row) {
+    const card = safeNode('article', 'listing-card');
+    card.append(metaLine(row.category, row.neighborhood), safeNode('h3', '', row.title), safeNode('p', 'listing-description', row.description), safeNode('p', 'listing-contact', `Contato público: ${row.contact}`), safeNode('small', 'listing-date', `Publicado em ${new Intl.DateTimeFormat('pt-BR', { dateStyle: 'medium' }).format(new Date(row.created_at))}`));
+    const del = ownDeleteButton(row, 'delete_own_classified'); if (del) card.append(del);
+    return card;
+  }
+  function eventCard(row) {
+    const date = new Date(row.event_date);
+    const card = safeNode('article', 'event-card');
+    const dateCard = safeNode('div', 'event-date-card');
+    dateCard.append(safeNode('strong', '', new Intl.DateTimeFormat('pt-BR', { day: '2-digit' }).format(date)), safeNode('span', '', new Intl.DateTimeFormat('pt-BR', { month: 'short' }).format(date).replace('.', '').toUpperCase()));
+    const detail = safeNode('div', 'event-detail');
+    detail.append(metaLine(row.category, row.venue), safeNode('h3', '', row.title), safeNode('p', '', row.description || 'Evento da comunidade.'));
+    detail.append(safeNode('small', '', new Intl.DateTimeFormat('pt-BR', { dateStyle: 'medium', timeStyle: 'short' }).format(date)));
+    const del = ownDeleteButton(row, 'delete_own_event'); if (del) detail.append(del);
+    card.append(dateCard, detail); return card;
+  }
+
+  const { data: auth } = await db.auth.getSession();
+  if (!auth.session) makeSignInLink(feedback, 'Entre ou cadastre-se para publicar e apoiar.');
+  setFormEnabled(Boolean(auth.session));
+  if (auth.session) feedback.textContent = 'Seu conteúdo será publicado para todos. Você poderá excluir suas próprias publicações.';
+  filter.addEventListener(page === 'demandas' ? 'input' : 'change', load);
+  db.auth.onAuthStateChange((_event, session) => setTimeout(() => {
+    setFormEnabled(Boolean(session));
+    if (!session) makeSignInLink(feedback, 'Entre ou cadastre-se para publicar e apoiar.');
+    else feedback.textContent = 'Seu conteúdo será publicado para todos. Você poderá excluir suas próprias publicações.';
+  }, 0));
+  form.addEventListener('submit', async event => {
     event.preventDefault();
-    const input = readForm(form);
-    const items = readItems(key);
-    items.unshift({ id: crypto.randomUUID(), title: escapeSafe(input.title), category: input.category, neighborhood: escapeSafe(input.neighborhood), description: escapeSafe(input.description), createdAt: new Date().toISOString() });
-    const saved = writeItems(key, items);
-    filter.value = 'todos';
-    render();
-    form.reset();
-    feedback.textContent = saved ? 'Anúncio pré-visualizado. Ele não foi publicado para outros moradores.' : 'Anúncio exibido nesta sessão. O navegador não permitiu salvá-lo.';
+    const { data: current } = await db.auth.getSession();
+    if (!current.session) { location.href = 'cadastro.html'; return; }
+    submit.disabled = true; feedback.textContent = 'Publicando…';
+    let payload;
+    if (page === 'demandas') payload = { user_id: current.session.user.id, category: text(form, 'category'), neighborhood: text(form, 'neighborhood'), description: text(form, 'description') };
+    if (page === 'classificados') payload = { user_id: current.session.user.id, title: text(form, 'title'), category: text(form, 'category'), neighborhood: text(form, 'neighborhood'), description: text(form, 'description'), contact: text(form, 'contact') };
+    if (page === 'eventos') payload = { user_id: current.session.user.id, title: text(form, 'title'), category: text(form, 'category'), event_date: new Date(text(form, 'date')).toISOString(), venue: text(form, 'venue'), description: text(form, 'description') };
+    const { error } = await db.from(table).insert(payload);
+    submit.disabled = false;
+    if (error) { feedback.textContent = messageFor(error); return; }
+    form.reset(); filter.value = page === 'demandas' ? '' : 'todos'; await load();
+    feedback.textContent = 'Publicado para os visitantes do portal.';
   });
-  render();
+  await load();
 }
 
-function setupDemands() {
-  const form = document.getElementById('demand-form');
-  if (!form) return;
-  const feed = document.getElementById('demand-feed');
-  const filter = document.getElementById('demand-filter');
-  const feedback = document.getElementById('demand-feedback');
-  const key = KEYS.demandas;
-  const render = () => {
-    const selected = filter.value;
-    const items = readItems(key).filter(item => selected === 'todos' || item.neighborhood.toLocaleLowerCase('pt-BR').includes(selected.toLocaleLowerCase('pt-BR')));
-    if (!items.length) {
-      setEmptyState(feed, selected === 'todos' ? 'O mural começa com a sua voz.' : 'Ainda não há publicações deste bairro.', 'Demandas adicionadas aqui ficam guardadas somente neste navegador.');
-      return;
-    }
-    feed.replaceChildren(...items.map(item => {
-      const card = createElement('article', 'demand-post');
-      const header = createElement('div', 'post-author-line');
-      header.append(createElement('span', 'post-avatar', 'BC'));
-      const byline = createElement('div', 'post-byline');
-      byline.append(createElement('strong', '', 'Morador de Balneário Camboriú'), createElement('small', '', 'Publicação local · não enviada à Prefeitura'));
-      header.append(byline);
-      card.append(header, makeMeta(item.category, item.neighborhood, 'ABERTA'), createElement('p', 'demand-post-copy', item.description));
-      const action = createElement('button', 'support-action', `♡ Apoiar ${Number(item.supports) || 0}`);
-      action.type = 'button';
-      action.addEventListener('click', () => {
-        const current = readItems(key);
-        const match = current.find(row => row.id === item.id);
-        if (match) { match.supports = (Number(match.supports) || 0) + 1; writeItems(key, current); render(); }
-      });
-      card.append(action);
-      return card;
-    }));
-  };
-  filter.addEventListener('change', render);
-  form.addEventListener('submit', event => {
-    event.preventDefault();
-    const input = readForm(form);
-    const items = readItems(key);
-    items.unshift({ id: crypto.randomUUID(), category: input.category, neighborhood: escapeSafe(input.neighborhood), description: escapeSafe(input.description), supports: 0, createdAt: new Date().toISOString() });
-    const saved = writeItems(key, items);
-    filter.value = 'todos';
-    render();
-    form.reset();
-    feedback.textContent = saved ? 'Publicação adicionada ao mural deste navegador. Ela não foi enviada a nenhum órgão público.' : 'Publicação visível nesta sessão; o navegador não permitiu salvá-la.';
-  });
-  render();
-}
-
-function setupEvents() {
-  const form = document.getElementById('event-form');
-  if (!form) return;
-  const feed = document.getElementById('event-feed');
-  const filter = document.getElementById('event-filter');
-  const feedback = document.getElementById('event-feedback');
-  const dateInput = form.elements.date;
-  const now = new Date();
-  now.setMinutes(now.getMinutes() - now.getTimezoneOffset());
-  dateInput.min = now.toISOString().slice(0, 16);
-  const key = KEYS.eventos;
-  const render = () => {
-    const selected = filter.value;
-    const items = readItems(key).filter(item => selected === 'todos' || item.category === selected).sort((a, b) => a.date.localeCompare(b.date));
-    if (!items.length) {
-      setEmptyState(feed, selected === 'todos' ? 'A agenda está esperando os primeiros eventos.' : 'Ainda não há eventos deste tipo.', 'Sugestões adicionadas aqui ficam guardadas somente neste navegador.');
-      return;
-    }
-    feed.replaceChildren(...items.map(item => {
-      const date = new Date(item.date);
-      const card = createElement('article', 'event-card');
-      const dateCard = createElement('div', 'event-date-card');
-      dateCard.append(createElement('strong', '', new Intl.DateTimeFormat('pt-BR', { day: '2-digit' }).format(date)), createElement('span', '', new Intl.DateTimeFormat('pt-BR', { month: 'short' }).format(date).replace('.', '').toUpperCase()));
-      const detail = createElement('div', 'event-detail');
-      detail.append(makeMeta(item.category, item.venue, 'SUGESTÃO LOCAL'), createElement('h3', '', item.title));
-      detail.append(createElement('p', '', item.description || 'Evento sugerido pela comunidade.'));
-      detail.append(createElement('small', '', `Sugestão neste navegador · ${new Intl.DateTimeFormat('pt-BR', { dateStyle: 'short', timeStyle: 'short' }).format(date)}`));
-      card.append(dateCard, detail);
-      return card;
-    }));
-  };
-  filter.addEventListener('change', render);
-  form.addEventListener('submit', event => {
-    event.preventDefault();
-    const input = readForm(form);
-    const items = readItems(key);
-    items.push({ id: crypto.randomUUID(), title: escapeSafe(input.title), category: input.category, date: input.date, venue: escapeSafe(input.venue), description: escapeSafe(input.description), createdAt: new Date().toISOString() });
-    const saved = writeItems(key, items);
-    filter.value = 'todos';
-    render();
-    form.reset();
-    feedback.textContent = saved ? 'Evento pré-visualizado. Ele não foi enviado para a agenda pública.' : 'Evento exibido nesta sessão. O navegador não permitiu salvá-lo.';
-  });
-  render();
-}
-
-setupListings();
-setupDemands();
-setupEvents();
+init();
 
