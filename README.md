@@ -17,6 +17,13 @@ Use somente a chave pública no navegador. Nunca copie `service_role`, `secret k
 
 O projeto pode ser hospedado como site estático. Em GitHub Pages, configure o branch `main` e a pasta raiz. A chave pública não é secreta; proteções de acesso dependem das políticas SQL executadas no projeto.
 
+## SEO e dados estruturados
+
+- `index.html` informa os dados estruturados `Organization` e `WebSite` em JSON-LD; as páginas públicas usam `WebPage`.
+- `sitemap.xml` lista a página inicial, demandas, classificados, agenda, telefones úteis e aviso de privacidade. As páginas de cadastro e envio ficam fora do sitemap e usam `noindex,follow`.
+- `robots.txt` permite rastreamento e aponta para o sitemap.
+- Os endereços canônicos usam atualmente `https://titioliveira.github.io/demandabc/`, como base planejada para GitHub Pages. Se o portal usar outro domínio ou ainda não estiver publicado no GitHub Pages, atualize a base no sitemap, no robots.txt e nos metadados canônicos/Schema.org antes de enviar o sitemap ao Google Search Console.
+
 Para configurar o convite do grupo comunitário, preencha `WHATSAPP_GROUP_URL` em `src/config.js` depois de criar o link permanente.
 
 ## Funcionalidades conectadas
