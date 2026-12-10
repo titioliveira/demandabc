@@ -26,11 +26,14 @@ if (form) {
     if (error) { feedback.textContent = `Não foi possível carregar os votos. ${messageFor(error)}`; return; }
     const votes = Object.fromEntries(rows.map(row => [row.choice, Number(row.votes)]));
     const total = Object.values(votes).reduce((sum, value) => sum + value, 0);
+    document.getElementById('poll-total').textContent = `${total} ${total === 1 ? 'voto registrado' : 'votos registrados'}`;
     document.querySelectorAll('.poll-result-row').forEach(row => {
       const count = votes[row.dataset.result] || 0;
       const percent = total ? Math.round(count * 100 / total) : 0;
-      row.querySelector('.result-bar').style.width = `${percent}%`;
+      row.querySelector('.result-bar').style.height = `${percent}%`;
       row.querySelector('.result-percent').textContent = `${percent}%`;
+      row.querySelector('.result-count').textContent = `${count} ${count === 1 ? 'voto' : 'votos'}`;
+      row.querySelector('.result-track').setAttribute('aria-valuenow', String(percent));
       row.setAttribute('aria-label', `${row.dataset.result}: ${percent}% (${count} votos)`);
     });
     results.hidden = false;
