@@ -73,9 +73,18 @@ create table if not exists public.classifieds (
   neighborhood text not null check (char_length(neighborhood) between 2 and 80),
   description text not null check (char_length(description) between 5 and 350),
   contact text not null check (char_length(contact) between 5 and 120),
+  price numeric(12,2) check (price is null or price >= 0),
+  price_type text not null default 'negociavel' check (price_type in ('preco', 'mensal', 'hora', 'gratuito', 'negociavel')),
+  details jsonb not null default '{}'::jsonb,
+  photo_urls text[] not null default '{}',
   created_at timestamptz not null default now()
 );
+alter table public.classifieds add column if not exists price numeric(12,2);
+alter table public.classifieds add column if not exists price_type text not null default 'negociavel';
+alter table public.classifieds add column if not exists details jsonb not null default '{}'::jsonb;
+alter table public.classifieds add column if not exists photo_urls text[] not null default '{}';
 create index if not exists classifieds_created_at_idx on public.classifieds(created_at desc);
+create index if not exists classifieds_category_created_idx on public.classifieds(category, created_at desc);
 
 create table if not exists public.events (
   id uuid primary key default gen_random_uuid(),
@@ -122,7 +131,7 @@ create or replace view public.public_demands with (security_invoker = false) as
   from public.demands d left join public.demand_supports s on s.demand_id = d.id
   group by d.id;
 create or replace view public.public_classifieds with (security_invoker = false) as
-  select id, title, category, neighborhood, description, contact, created_at, user_id = auth.uid() as is_mine from public.classifieds;
+  select id, title, category, neighborhood, description, contact, price, price_type, details, photo_urls, created_at, user_id = auth.uid() as is_mine from public.classifieds;
 create or replace view public.public_events with (security_invoker = false) as
   select id, title, category, event_date, venue, description, created_at, user_id = auth.uid() as is_mine from public.events;
 
@@ -131,7 +140,7 @@ revoke all on public.profiles, public.demands, public.demand_supports, public.cl
 grant select on public.profiles to authenticated;
 grant update (full_name, is_resident, years_in_city, neighborhood, birth_year, biological_sex) on public.profiles to authenticated;
 grant insert (user_id, category, neighborhood, description) on public.demands to authenticated;
-grant insert (user_id, title, category, neighborhood, description, contact) on public.classifieds to authenticated;
+grant insert (user_id, title, category, neighborhood, description, contact, price, price_type, details, photo_urls) on public.classifieds to authenticated;
 grant insert (user_id, title, category, event_date, venue, description) on public.events to authenticated;
 
 create or replace function public.cast_community_vote(p_choice text)
@@ -217,6 +226,17 @@ revoke all on function public.delete_my_account() from public, anon;
 grant execute on function public.cast_community_vote(text), public.toggle_demand_support(uuid) to authenticated;
 grant execute on function public.community_vote_results() to anon, authenticated;
 grant execute on function public.has_voted_community_poll(), public.delete_own_demand(uuid), public.delete_own_classified(uuid), public.delete_own_event(uuid) to authenticated;
+
+-- Imagens públicas de anúncios; cada conta só envia/exclui arquivos em sua pasta.
+insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+values ('listing-photos', 'listing-photos', true, 5242880, array['image/jpeg', 'image/png', 'image/webp'])
+on conflict (id) do update set public = excluded.public, file_size_limit = excluded.file_size_limit, allowed_mime_types = excluded.allowed_mime_types;
+drop policy if exists listing_photos_public_read on storage.objects;
+create policy listing_photos_public_read on storage.objects for select to anon, authenticated using (bucket_id = 'listing-photos');
+drop policy if exists listing_photos_owner_insert on storage.objects;
+create policy listing_photos_owner_insert on storage.objects for insert to authenticated with check (bucket_id = 'listing-photos' and (storage.foldername(name))[1] = (select auth.uid())::text);
+drop policy if exists listing_photos_owner_delete on storage.objects;
+create policy listing_photos_owner_delete on storage.objects for delete to authenticated using (bucket_id = 'listing-photos' and (storage.foldername(name))[1] = (select auth.uid())::text);
 grant execute on function public.delete_my_account() to authenticated;
 
 
