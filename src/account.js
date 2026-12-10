@@ -10,6 +10,10 @@ const yearsField = document.getElementById('years-field');
 const yearsInput = signup.elements.years_in_city;
 const birthYear = signup.elements.birth_year;
 birthYear.max = new Date().getFullYear();
+const returnPage = new URLSearchParams(location.search).get('redirect');
+const continueAfterAuth = () => {
+  if (['publicar-demanda', 'publicar-classificado', 'sugerir-evento', 'demandas', 'classificados', 'eventos'].includes(returnPage)) location.href = `${returnPage}.html`;
+};
 
 const setForms = disabled => document.querySelectorAll('#signup-form input, #signup-form select, #signup-form button, #login-form input, #login-form button').forEach(el => { el.disabled = disabled; });
 const showSignedIn = user => {
@@ -64,6 +68,7 @@ if (!backendReady) {
       if (error) throw error;
       signup.reset(); yearsField.hidden = true; yearsInput.disabled = true; yearsInput.required = false;
       signupFeedback.textContent = data.session ? 'Conta criada e conectada. Você já pode participar.' : 'Cadastro iniciado. Confira seu e-mail e confirme a conta antes de entrar.';
+      if (data.session) continueAfterAuth();
     } catch (error) { signupFeedback.textContent = messageFor(error); }
   });
 
@@ -72,6 +77,7 @@ if (!backendReady) {
     const values = new FormData(login);
     const { error } = await db.auth.signInWithPassword({ email: String(values.get('email')).trim(), password: String(values.get('password')) });
     loginFeedback.textContent = error ? messageFor(error) : 'Acesso confirmado. Você já pode participar.';
+    if (!error) continueAfterAuth();
   });
 
   document.getElementById('reset-password').addEventListener('click', async () => {
