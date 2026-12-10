@@ -24,7 +24,7 @@ Para configurar o convite do grupo comunitário, preencha `WHATSAPP_GROUP_URL` e
 - `cadastro.html`: e-mail, senha, nome, residência, tempo de moradia, bairro, ano de nascimento e sexo biológico opcional. A senha da conta é solicitada de novo para confirmar o voto.
 - `index.html`: enquete compartilhada, um voto por conta, com resultado agregado.
 - `demandas.html`: publicação compartilhada, apoio único por conta e exclusão das próprias publicações.
-- `classificados.html`: anúncios compartilhados e contato público informado pelo autor.
+- `classificados.html`: vitrine em grade com busca, filtros por categoria/bairro, ordenação por preço e cadastro específico para produtos, imóveis para alugar, empregos e serviços; fotos públicas passam pelo bucket `listing-photos` com envio limitado à pasta do usuário.
 - `eventos.html`: agenda compartilhada e sugestões de eventos.
 - `telefones.html`: contatos e serviços públicos.
 - `privacidade.html`: aviso inicial do protótipo.
